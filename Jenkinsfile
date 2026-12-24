@@ -417,20 +417,23 @@ pipeline {
         }
       }
       steps {
-        withAWS(credentials: 'aws-s3-ec2-lambda-creds', region: 'ap-south-1') {
-          sh '''
-            ls -ltr
-            mkdir reports-$BUILD_ID
-            cp -rf coverage/ reports-$BUILD_ID/
-            cp dependency* test-results.xml trivy*.* zap*.* reports-${env.BRANCH_NAME}-$BUILD_ID/
-            ls -ltr reports-$BUILD_ID/
-          '''
-          s3Upload(
-            file: "reports-${env.BRANCH_NAME}-$BUILD_ID",
-            bucket: 'solar-system-jenkins-reports-buckket',
-            path: "jenkins-$BUILD_ID/"
-          )
-        }
+        script {
+            def safeBranch = env.BRANCH_NAME.replaceAll('/', '-')
+            withAWS(credentials: 'aws-s3-ec2-lambda-creds', region: 'ap-south-1') {
+              
+                ls -ltr
+                mkdir reports-$BUILD_ID
+                cp -rf coverage/ reports-$BUILD_ID/
+                cp dependency* test-results.xml trivy*.* zap*.* reports-${env.BRANCH_NAME}-$BUILD_ID/
+                ls -ltr reports-$BUILD_ID/
+
+              s3Upload(
+                file: "reports-${safeBranch}-$BUILD_ID",
+                bucket: 'solar-system-jenkins-reports-buckket',
+                path: "jenkins-${safeBranch}-$BUILD_ID/"
+              )
+            }
+         }
       }
     } // stage end - Upload - AWS S3
 
@@ -450,8 +453,10 @@ pipeline {
     stage('Lambda - S3 Upload & Deploy') {
           when { branch 'main' }
           steps {
+            script {
+              def safeBranch = env.BRANCH_NAME.replaceAll('/', '-')
               withAWS(credentials: 'aws-s3-ec2-lambda-creds', region: 'ap-south-1') {
-                  sh '''
+
                       echo "----- Before Modification app.js -----"
                       tail -5 app.js
       
@@ -466,32 +471,30 @@ pipeline {
     
       
                       echo "----- Creating deployment package -----"
-                      zip -qr solar-system-lambda-${env.BRANCH_NAME}-${BUILD_ID}.zip app* package* index.html node*
-                      ls -ltr solar-system-lambda-${BUILD_ID}.zip
-                  '''
-      
+                      zip -qr solar-system-lambda-${safeBranch}-${BUILD_ID}.zip app* package* index.html node*
+                      ls -ltr solar-system-lambda-${safeBranch}-${BUILD_ID}.zip
+
                   s3Upload(
-                      file: "solar-system-lambda-${env.BRANCH_NAME}-${BUILD_ID}.zip",
+                      file: "solar-system-lambda-${safeBranch}-${BUILD_ID}.zip",
                       bucket: 'solar-system-lambda-buckket'
                   )
 
                    // 3. Update Lambda configuration
-                sh '''
+
                       echo "----- Update Lambda configuration -----"
                       aws lambda update-function-configuration \
                     --function-name solar-system-function \
                     --environment '{"Variables":{"MONGO_USERNAME":"${MONGO_USERNAME}","MONGO_PASSWORD":"${MONGO_PASSWORD}","MONGO_URI":"${MONGO_URI}"}}'
-                  '''
-      
-                  sh '''
+
                       echo "----- Updating Lambda function code -----"
                       aws lambda update-function-code \
                           --function-name solar-system-function \
                           --s3-bucket solar-system-lambda-buckket \
-                          --s3-key solar-system-lambda-${env.BRANCH_NAME}-${BUILD_ID}.zip
-                  '''
+                          --s3-key solar-system-lambda-${safeBranch}-${BUILD_ID}.zip
+
               }
-          }
+           }
+        }
       } // stage end - Lambda - S3 Upload & Deploy
 
     stage('Lambda - Invoke Function') {
