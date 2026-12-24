@@ -1,10 +1,31 @@
-FROM node:18-alpine3.17
+# FROM node:18-alpine3.17
+
+# WORKDIR /usr/app
+
+# COPY package*.json /usr/app/
+
+# # Install exact production versions from package-lock.json and remove npm CLI to eliminate bundled tar/cross-spawn CVEs
+# RUN npm ci --omit=dev && npm cache clean --force
+
+# COPY . .
+
+# ENV MONGO_URI=uriPlaceholder
+# ENV MONGO_USERNAME=usernamePlaceholder
+# ENV MONGO_PASSWORD=passwordPlaceholder
+
+# EXPOSE 3001
+
+# CMD [ "npm", "start" ]
+
+FROM node:22-alpine
 
 WORKDIR /usr/app
 
 COPY package*.json /usr/app/
 
-RUN npm install
+RUN npm ci --omit=dev \
+    && npm cache clean --force \
+    && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
 
 COPY . .
 
@@ -13,5 +34,4 @@ ENV MONGO_USERNAME=usernamePlaceholder
 ENV MONGO_PASSWORD=passwordPlaceholder
 
 EXPOSE 3001
-
-CMD [ "npm", "start" ]
+CMD ["node", "app.js"]
