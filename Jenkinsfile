@@ -29,17 +29,25 @@ pipeline {
       }
     } // stage end - VM Node Version
 
-    stage('Save Git Commit') {
+    stage('Git Commit') {
         when {
-            branch 'feature/*'
+            anyOf {
+                branch 'feature/*'
+                changeRequest target: 'main'
+            }
         }
         steps {
-              sh '''
-                  git rev-parse HEAD > commit.txt
-                  cat commit.txt
-              '''
+            sh '''
+                if [ -n "$CHANGE_BRANCH" ]; then
+                    git fetch origin "$CHANGE_BRANCH"
+                    git rev-parse FETCH_HEAD > commit.txt
+                else
+                    git rev-parse HEAD > commit.txt
+                fi
+                cat commit.txt
+            '''
         }
-    } //stage end - Save Git Commit
+    } //stage end - Git Commit
 
     stage('Installing Dependencies') {
       steps {
