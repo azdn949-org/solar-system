@@ -29,25 +29,25 @@ pipeline {
       }
     } // stage end - VM Node Version
 
-    stage('Git Commit') {
-        when {
-            anyOf {
-                branch 'feature/*'
-                changeRequest target: 'main'
+    stage('Save Git Commit') {
+            when {
+                anyOf {
+                    branch 'feature/*'
+                    changeRequest target: 'main'
+                }
             }
-        }
-        steps {
-            sh '''
-                if [ -n "$CHANGE_BRANCH" ]; then
-                    git fetch origin "$CHANGE_BRANCH"
-                    git rev-parse FETCH_HEAD > commit.txt
-                else
-                    git rev-parse HEAD > commit.txt
-                fi
-                cat commit.txt
-            '''
-        }
-    } //stage end - Git Commit
+            steps {
+                script {
+                    if (env.CHANGE_BRANCH) {
+                        sh 'git fetch origin "$CHANGE_BRANCH"'
+                        env.COMMIT_HASH = sh(script: 'git rev-parse FETCH_HEAD', returnStdout: true).trim()
+                    } else {
+                        env.COMMIT_HASH = sh(script: 'git rev-parse HEAD', returnStdout: true).trim()
+                    }
+                }
+                echo "Saved COMMIT_HASH: ${env.COMMIT_HASH}"
+            }
+        } //stage end - Git Commit
 
     stage('Installing Dependencies') {
       steps {
@@ -350,7 +350,6 @@ pipeline {
           sh 'git clone -b main https://github.com/azdn949-org/solar-system-gitops-argocd.git'
           dir('solar-system-gitops-argocd/kubernetes') {
             sh '''
-              COMMIT_HASH=$(cat commit.txt)
               echo "Commit hash is: $COMMIT_HASH"
               
               git checkout main
