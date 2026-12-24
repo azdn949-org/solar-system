@@ -13,11 +13,14 @@ pipeline {
      SONAR_SCANNER_HOME = tool 'sonarqube-scanner'
      //GIT_COMMIT_ID = "03815347acfdc5f41409d1d1dde3ad472bc31b89"  // ece312ad2a236ac62e9b34d543bef4959575575b   
      GITHUB_TOKEN = credentials('github-token')
+     UPDATE_INDEX_HTML = 'v1.0.2'
+     DEV_DEPLOY_IP = '52.66.247.1'
+     K8S_WORKER_IP = '13.203.160.129'
   }
 
   stages {
 
-    stage('VM Node Version') { //temp comment feature/1
+    stage('VM Node Version') {
       steps {
         sh '''
           node -v
@@ -26,7 +29,27 @@ pipeline {
       }
     } // stage end - VM Node Version
 
-    stage('Installing Dependencies') { //temp comment feature/1
+    stage('Save Git Commit') {
+            when {
+                anyOf {
+                    branch 'feature/*'
+                    changeRequest target: 'main'
+                }
+            }
+            steps {
+                script {
+                    if (env.CHANGE_BRANCH) {
+                        sh 'git fetch origin "$CHANGE_BRANCH"'
+                        env.COMMIT_HASH = sh(script: 'git rev-parse FETCH_HEAD', returnStdout: true).trim()
+                    } else {
+                        env.COMMIT_HASH = sh(script: 'git rev-parse HEAD', returnStdout: true).trim()
+                    }
+                }
+                echo "Saved COMMIT_HASH: ${env.COMMIT_HASH}"
+            }
+        } //stage end - Git Commit
+
+    stage('Installing Dependencies') {
       steps {
 
         // Updating index.html
@@ -35,19 +58,19 @@ pipeline {
               grep 'SOLAR <i class="fa fa-rocket"></i> SYSTEM' index.html
       
               echo "----- Modifying index.html for Lambda -----"
-              sed -i "s|SOLAR <i class=\\"fa fa-rocket\\"></i> SYSTEM|SOLAR <i class=\\"fa fa-rocket\\"></i> SYSTEM ${BUILD_ID}|g" index.html
+              sed -i "s|SOLAR <i class=\\"fa fa-rocket\\"></i> SYSTEM|SOLAR <i class=\\"fa fa-rocket\\"></i> SYSTEM ${UPDATE_INDEX_HTML}|g" index.html
       
               echo "----- After Modification index.html -----"
               grep 'SOLAR <i class="fa fa-rocket"></i> SYSTEM' index.html
         '''
-        
+  
         // Installing Dependencies
         sh 'npm ci'
       }
     } // stage end - Installing Dependencies
 
 
-     stage('Dependency Scanning') { // temp comment feature/1
+     stage('Dependency Scanning') {
         parallel {
           
           stage('NPM Dependency Audit') {
@@ -116,7 +139,7 @@ pipeline {
   } // stage end - Dependency Scanning end
 
  
-    stage('Unit Testing') { // temp comment
+    stage('Unit Testing') {
       steps {
           sh '''
             pkill -f "node app.js" || true
@@ -132,7 +155,7 @@ pipeline {
     } // stage end - Unit Testing
 
 
-    stage('Code Coverage') {   // temp comment
+    stage('Code Coverage') {
       steps {
           catchError(
             buildResult: 'SUCCESS',
@@ -170,9 +193,8 @@ pipeline {
     //   }
     // }
 
-      stage('SAST - SonarQube') { //temp comment
+      stage('SAST - SonarQube') {
         when {
-          // Matches only the 'dev' branch
           branch 'dev'
         }
           steps {
@@ -190,14 +212,20 @@ pipeline {
           }
       }  // stage end - SAST - SonarQube
 
-      stage('Build Docker Image') { //temp comment
+      stage('Build Docker Image') {
+          when {
+            branch 'feature/*'
+          }
           steps {
               // Build and tag the Docker image
               sh 'docker build -t azdn949/solar-system:$GIT_COMMIT .'
           }
       } // stage end - Build Docker Image
 
-      stage('Trivy Vulnerability Scanner') {  //temp comment
+      stage('Trivy Vulnerability Scanner') {
+        when {
+            branch 'feature/*'
+        }
         steps {
           sh '''
             # 1. Run a single JSON scan for all target severities
@@ -253,7 +281,10 @@ pipeline {
         }
       } // stage end - Build Docker Image
 
-     stage('Push Docker Image') {  //temp comment
+     stage('Push Docker Image') {
+        when {
+            branch 'feature/*'
+        }
       steps {
           withDockerRegistry(credentialsId: 'docker-hub-credentials', url: '') {
             sh 'docker push azdn949/solar-system:$GIT_COMMIT'
@@ -262,16 +293,15 @@ pipeline {
         }
       } // stage end - Push Docker Image
 
-    stage('Deploy - AWS EC2') { //temp comment
+    stage('Deploy - AWS EC2') {
       when {
-          // Matches only the 'dev' branch
           branch 'dev'
       }
       steps {
           script {
               sshagent(['aws-dev-deploy-ec2-instance']) {
                   sh '''
-                  ssh -o StrictHostKeyChecking=no ubuntu@52.66.247.1 "
+                  ssh -o StrictHostKeyChecking=no ubuntu@${DEV_DEPLOY_IP} "
                   if sudo docker ps -a | grep -q 'solar-system'; then
                       echo 'Container found. Stopping...'
                       sudo docker stop solar-system && sudo docker rm -f solar-system
@@ -285,15 +315,13 @@ pipeline {
                     -p 3001:3001 -d azdn949/solar-system:$GIT_COMMIT        
                   "
                   '''
-                   //Replace GIT_COMMIT_ID with GIT_COMMIT
               }
           }
        }
     }  // stage end - Push Docker Image
 
-    stage('Integration Testing - AWS EC2') {  //temp comment
+    stage('Integration Testing - AWS EC2') {
         when {
-          // Matches only the 'dev' branch
           branch 'dev'
         }
       steps {
@@ -308,9 +336,9 @@ pipeline {
       }
     } // stage end - Integration Testing - AWS EC2
 
-    stage('K8S Update Image Tag') { // This stage will be get executed on the PR of the github repo app source code (solar-system) from feature to main  //temp comment
+    stage('K8S Update Image Tag') {
+       // Note: This stage will be get executed on the PR of the github repo app source code (solar-system) from feature to main
         when {
-            // Runs only on Pull Requests targeting 'main'
             changeRequest target: 'main'
         }
         steps {
@@ -322,24 +350,27 @@ pipeline {
           sh 'git clone -b main https://github.com/azdn949-org/solar-system-gitops-argocd.git'
           dir('solar-system-gitops-argocd/kubernetes') {
             sh '''
+              echo "Commit hash is: $COMMIT_HASH"
+              
               git checkout main
               git checkout -b feature-$BUILD_ID
               
-              sed -i "s#image: .*#image: azdn949/solar-system:$GIT_COMMIT#g" deployment.yml   
+              sed -i "s#image: .*#image: azdn949/solar-system:$COMMIT_HASH#g" deployment.yml 
+              
               git config user.email "azdn949@gmail.com"
               git config user.name "azdn949"
               git remote set-url origin https://$GITHUB_TOKEN@github.com/azdn949-org/solar-system-gitops-argocd.git
               git add deployment.yml
-              git commit -m "Update Docker image to $GIT_COMMIT"
+              git commit -m "Update Docker image"
+              
               git push -u origin feature-$BUILD_ID
             '''
           }
         }
-    }    // sed -i "s#image: .*#image: azdn949/solar-system:$GIT_COMMIT_ID$BUILD_ID#g" deployment.yml
+    } // stage end - K8S Update Image Tag
 
-    stage('K8S - Raise PR') {  //temp comment
+    stage('K8S - Raise PR') {
         when {
-            // Runs only on Pull Requests targeting 'main'
             changeRequest target: 'main'
         }
         environment {
@@ -363,11 +394,10 @@ pipeline {
                   -d "$JSON_PAYLOAD"
             '''
         }
-    }
+    } // stage end - K8S - Raise PR
 
-    stage('App Deployed?') {  //temp comment
+    stage('App Deployed?') {
       when {
-            // Runs only on Pull Requests targeting 'main'
             changeRequest target: 'main'
       }
       steps {
@@ -376,11 +406,10 @@ pipeline {
                 ok: 'Yes, proceed with DAST'
         }
       }
-    }
+    } // stage end - App Deployed?
 
-    stage('DAST - OWASP ZAP') { // http://<K8S_WORKER_IP>:30001/api/docs/ Here replace K8S_IP with k8s worker ip    //temp comment
+    stage('DAST - OWASP ZAP') {
       when {
-          // Runs only on Pull Requests targeting 'main'
           changeRequest target: 'main'
       }
       steps {
@@ -388,7 +417,7 @@ pipeline {
           chmod 777 $(pwd)
           docker run -v $(pwd):/zap/wrk/:rw \
             ghcr.io/zaproxy/zaproxy:stable zap-api-scan.py \
-            -t http://13.203.160.129:30001/api-docs/ \
+            -t http://${K8S_WORKER_IP}:30001/api-docs/ \
             -f openapi \
             -r zap_report.html \
             -w zap_report.md \
@@ -409,34 +438,40 @@ pipeline {
                 )
             }
         }
-    }
+    } // stage end - DAST - OWASP ZAP
 
-    stage('Upload - AWS S3') {    //temp comment
+    stage('Upload - AWS S3') {
       when {
         anyOf {
           changeRequest target: 'main'
           branch 'main'
         }
       }
-      steps {  //temp comment
-        withAWS(credentials: 'aws-s3-ec2-lambda-creds', region: 'ap-south-1') {
-          sh '''
-            ls -ltr
-            mkdir reports-$BUILD_ID
-            cp -rf coverage/ reports-$BUILD_ID/
-            cp dependency* test-results.xml trivy*.* zap*.* reports-$BUILD_ID/
-            ls -ltr reports-$BUILD_ID/
-          '''
-          s3Upload(
-            file: "reports-$BUILD_ID",
-            bucket: 'solar-system-jenkins-reports-buckket',
-            path: "jenkins-$BUILD_ID/"
-          )
+      steps {
+        script {
+          def safeBranch = env.BRANCH_NAME.replaceAll('/', '-')
+          def reportDir  = "reports-${safeBranch}-${env.BUILD_ID}"
+
+          withAWS(credentials: 'aws-s3-ec2-lambda-creds', region: 'ap-south-1') {
+            sh """
+              ls -ltr
+              mkdir -p ${reportDir}
+              cp -rf coverage/ ${reportDir}/ || true
+              cp dependency* test-results.xml trivy*.* zap*.* ${reportDir}/ || true
+              ls -ltr ${reportDir}/
+            """
+
+            s3Upload(
+              file: "${reportDir}",
+              bucket: 'solar-system-jenkins-reports-buckket',
+              path: "jenkins-${safeBranch}-${env.BUILD_ID}/"
+            )
+          }
         }
       }
-    }
+    } // stage end - Upload - AWS S3
 
-    stage('Deploy to Prod?') { //temp comment
+    stage('Deploy to Prod?') {
         when {
             branch 'main'
         }
@@ -447,58 +482,58 @@ pipeline {
                       submitter: 'admin'
             }
         }
-    }
+    } // stage end - Deploy to Prod?
 
-    stage('Lambda - S3 Upload & Deploy') { //temp comment
-          when { branch 'main' }
-          steps {
-              withAWS(credentials: 'aws-s3-ec2-lambda-creds', region: 'ap-south-1') {
-                  sh '''
-                      echo "----- Before Modification app.js -----"
-                      tail -5 app.js
-      
-                      echo "----- Modifying app.js for Lambda -----"
-                      sed -i \
-                      -e '/const PORT = process.env.PORT/,/module.exports = app;/ s|^|//|' \
-                      -e 's|^[[:space:]]*//module.exports.handler|module.exports.handler|' \
-                      app.js
-      
-                      echo "----- After Modification app.js -----"
-                      tail -5 app.js
-    
-      
-                      echo "----- Creating deployment package -----"
-                      zip -qr solar-system-lambda-${BUILD_ID}.zip app* package* index.html node*
-                      ls -ltr solar-system-lambda-${BUILD_ID}.zip
-                  '''
-      
-                  s3Upload(
-                      file: "solar-system-lambda-${BUILD_ID}.zip",
-                      bucket: 'solar-system-lambda-buckket'
-                  )
+stage('Lambda - S3 Upload & Deploy') {
+  when { branch 'main' }
+  steps {
+    script {
+      def safeBranch = env.BRANCH_NAME.replaceAll('/', '-')
+      def zipFile    = "solar-system-lambda-${safeBranch}-${env.BUILD_ID}.zip"
 
-                   // 3. Update Lambda configuration
-                    
+      withAWS(credentials: 'aws-s3-ec2-lambda-creds', region: 'ap-south-1') {
+        sh """
+          echo "----- Before Modification app.js -----"
+          tail -5 app.js
 
-                sh '''
-                      echo "----- Update Lambda configuration -----"
-                      aws lambda update-function-configuration \
-                    --function-name solar-system-function \
-                    --environment '{"Variables":{"MONGO_USERNAME":"${MONGO_USERNAME}","MONGO_PASSWORD":"${MONGO_PASSWORD}","MONGO_URI":"${MONGO_URI}"}}'
-                  '''
-      
-                  sh '''
-                      echo "----- Updating Lambda function code -----"
-                      aws lambda update-function-code \
-                          --function-name solar-system-function \
-                          --s3-bucket solar-system-lambda-buckket \
-                          --s3-key solar-system-lambda-${BUILD_ID}.zip
-                  '''
-              }
-          }
+          echo "----- Modifying app.js for Lambda -----"
+          sed -i \\
+            -e '/const PORT = process.env.PORT/,/module.exports = app;/ s|^|//|' \\
+            -e 's|^[[:space:]]*//module.exports.handler|module.exports.handler|' \\
+            app.js
+
+          echo "----- After Modification app.js -----"
+          tail -5 app.js
+
+          echo "----- Creating deployment package -----"
+          zip -qr ${zipFile} app* package* index.html node*
+          ls -ltr ${zipFile}
+        """
+
+        s3Upload(
+          file: "${zipFile}",
+          bucket: 'solar-system-lambda-buckket'
+        )
+
+        // 3. Update Lambda configuration & code
+        sh """
+          echo "----- Update Lambda configuration -----"
+          aws lambda update-function-configuration \\
+            --function-name solar-system-function \\
+            --environment '{"Variables":{"MONGO_USERNAME":"'"\$MONGO_USERNAME"'","MONGO_PASSWORD":"'"\$MONGO_PASSWORD"'","MONGO_URI":"'"\$MONGO_URI"'"}}'
+
+          echo "----- Updating Lambda function code -----"
+          aws lambda update-function-code \\
+            --function-name solar-system-function \\
+            --s3-bucket solar-system-lambda-buckket \\
+            --s3-key ${zipFile}
+        """
       }
+    }
+  }
+} // stage end - Lambda - S3 Upload & Deploy
 
-    stage('Lambda - Invoke Function') { //temp comment
+    stage('Lambda - Invoke Function') {
       when {
           branch 'main'
       }
@@ -519,7 +554,7 @@ pipeline {
               '''
           }
       }
-  }
+  } // stage end - Lambda - Invoke Function
 
 
 
