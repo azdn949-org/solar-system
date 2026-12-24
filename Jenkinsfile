@@ -13,7 +13,7 @@ pipeline {
      SONAR_SCANNER_HOME = tool 'sonarqube-scanner'
      //GIT_COMMIT_ID = "03815347acfdc5f41409d1d1dde3ad472bc31b89"  // ece312ad2a236ac62e9b34d543bef4959575575b   
      GITHUB_TOKEN = credentials('github-token')
-     UPDATE_INDEX_HTML = 'v1.0.1'
+     UPDATE_INDEX_HTML = 'v1.0.2'
      DEV_DEPLOY_IP = '52.66.247.1'
      K8S_WORKER_IP = '13.203.160.129'
   }
@@ -29,6 +29,18 @@ pipeline {
       }
     } // stage end - VM Node Version
 
+    stage('Save Git Commit') {
+        when {
+            branch 'feature/*'
+        }
+        steps {
+              sh '''
+                  git rev-parse HEAD > commit.txt
+                  cat commit.txt
+              '''
+        }
+    } //stage end - Save Git Commit
+
     stage('Installing Dependencies') {
       steps {
 
@@ -43,7 +55,7 @@ pipeline {
               echo "----- After Modification index.html -----"
               grep 'SOLAR <i class="fa fa-rocket"></i> SYSTEM' index.html
         '''
-        
+  
         // Installing Dependencies
         sh 'npm ci'
       }
@@ -193,6 +205,9 @@ pipeline {
       }  // stage end - SAST - SonarQube
 
       stage('Build Docker Image') {
+          when {
+            branch 'feature/*'
+          }
           steps {
               // Build and tag the Docker image
               sh 'docker build -t azdn949/solar-system:$GIT_COMMIT .'
@@ -200,6 +215,9 @@ pipeline {
       } // stage end - Build Docker Image
 
       stage('Trivy Vulnerability Scanner') {
+        when {
+            branch 'feature/*'
+        }
         steps {
           sh '''
             # 1. Run a single JSON scan for all target severities
@@ -256,6 +274,9 @@ pipeline {
       } // stage end - Build Docker Image
 
      stage('Push Docker Image') {
+        when {
+            branch 'feature/*'
+        }
       steps {
           withDockerRegistry(credentialsId: 'docker-hub-credentials', url: '') {
             sh 'docker push azdn949/solar-system:$GIT_COMMIT'
@@ -321,15 +342,20 @@ pipeline {
           sh 'git clone -b main https://github.com/azdn949-org/solar-system-gitops-argocd.git'
           dir('solar-system-gitops-argocd/kubernetes') {
             sh '''
+              COMMIT_HASH=$(cat commit.txt)
+              echo "Commit hash is: $COMMIT_HASH"
+              
               git checkout main
               git checkout -b feature-$BUILD_ID
               
-              sed -i "s#image: .*#image: azdn949/solar-system:$GIT_COMMIT#g" deployment.yml   
+              sed -i "s#image: .*#image: azdn949/solar-system:$COMMIT_HASH#g" deployment.yml 
+              
               git config user.email "azdn949@gmail.com"
               git config user.name "azdn949"
               git remote set-url origin https://$GITHUB_TOKEN@github.com/azdn949-org/solar-system-gitops-argocd.git
               git add deployment.yml
-              git commit -m "Update Docker image to $GIT_COMMIT"
+              git commit -m "Update Docker image"
+              
               git push -u origin feature-$BUILD_ID
             '''
           }
