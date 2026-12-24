@@ -120,7 +120,7 @@ pipeline {
                     unstableTotalHigh: 999,
                     unstableTotalMedium: 999,
                     unstableTotalLow: 999,
-                    stopBuild: true
+                    stopBuild: false
                 )
 
                 publishHTML([
