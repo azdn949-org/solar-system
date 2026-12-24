@@ -13,14 +13,14 @@ pipeline {
      SONAR_SCANNER_HOME = tool 'sonarqube-scanner'
      //GIT_COMMIT_ID = "03815347acfdc5f41409d1d1dde3ad472bc31b89"  // ece312ad2a236ac62e9b34d543bef4959575575b   
      GITHUB_TOKEN = credentials('github-token')
-     UPDATE_INDEX_HTML = 'v1.0.0'
+     UPDATE_INDEX_HTML = 'v1.0.1'
      DEV_DEPLOY_IP = '52.66.247.1'
      K8S_WORKER_IP = '13.203.160.129'
   }
 
   stages {
 
-    stage('VM Node Version') { //temp comment feature/1
+    stage('VM Node Version') {
       steps {
         sh '''
           node -v
@@ -29,7 +29,7 @@ pipeline {
       }
     } // stage end - VM Node Version
 
-    stage('Installing Dependencies') { //temp comment feature/1
+    stage('Installing Dependencies') {
       steps {
 
         // Updating index.html
@@ -50,7 +50,7 @@ pipeline {
     } // stage end - Installing Dependencies
 
 
-     stage('Dependency Scanning') { // temp comment feature/1
+     stage('Dependency Scanning') {
         parallel {
           
           stage('NPM Dependency Audit') {
@@ -119,7 +119,7 @@ pipeline {
   } // stage end - Dependency Scanning end
 
  
-    stage('Unit Testing') { // temp comment
+    stage('Unit Testing') {
       steps {
           sh '''
             pkill -f "node app.js" || true
@@ -135,7 +135,7 @@ pipeline {
     } // stage end - Unit Testing
 
 
-    stage('Code Coverage') {   // temp comment
+    stage('Code Coverage') {
       steps {
           catchError(
             buildResult: 'SUCCESS',
@@ -173,9 +173,8 @@ pipeline {
     //   }
     // }
 
-      stage('SAST - SonarQube') { //temp comment
+      stage('SAST - SonarQube') {
         when {
-          // Matches only the 'dev' branch
           branch 'dev'
         }
           steps {
@@ -287,7 +286,6 @@ pipeline {
                     -p 3001:3001 -d azdn949/solar-system:$GIT_COMMIT        
                   "
                   '''
-                   //Replace GIT_COMMIT_ID with GIT_COMMIT
               }
           }
        }
